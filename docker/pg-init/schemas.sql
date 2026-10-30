@@ -177,6 +177,8 @@ CREATE INDEX IF NOT EXISTS idx_staging_transactions_user_history
 ON staging_transactions("user_id", "timestamp" DESC);
 
 -- for Airflow persistence sensor and lineage filtering
+-- indexes for fast lookups of Airflow pipeline run lineage
+-- if write got too slow, we can always remove ts or add a composite index on (pipeline_run_id, created_at) for all three tables later on
 CREATE INDEX IF NOT EXISTS idx_staging_reviews_pipeline_run_id
 ON staging_reviews(pipeline_run_id);
 

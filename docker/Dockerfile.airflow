@@ -1,0 +1,31 @@
+# apache airflow's dockerfile, it will pull the selected image version and for which python version, as well as running specific instructions to set the container up
+# v1.0
+# v1.1 - pip install now follows airflow's official constraints file (httpx, pydantic, python-dotenv no longer have lower bounds that clash with airflow 2.10.2's pins), and dbt-core is bounded explicitly to 1.8.x alongside dbt-postgres
+
+# pulls airflow 2.10.2 for python 3.12
+FROM apache/airflow:2.10.2-python3.12
+
+# airflow publishes a constraints file per airflow + python version, it lists the exact dependency versions that release was tested with, and pip will respect these pins instead of upgrading shared libraries underneath airflow
+# the url has to be bumped together with the FROM line above whenever airflow or python version changes
+ARG CONSTRAINT_URL=https://raw.githubusercontent.com/apache/airflow/constraints-2.10.2/constraints-3.12.txt
+
+# the base image already runs as the airflow user by default, not root, so this is just explicit, cuz pip install must stay as airflow user, the image refuses pip as root
+USER airflow
+
+# then just run pip install to install the required dependencies for the airflow container, mostly from pyproject.toml but WITHOUT version lower bounds for httpx, pydantic and python-dotenv
+# according to claude:
+# reason: airflow 2.10.2 pins httpx==0.27.0, pydantic==2.9.1 and python-dotenv==1.0.1, the constraints file would reject the newer lower bounds from pyproject.toml. the whole apollo test suite (135 tests) was run against those pinned versions and passes (thanks claude)
+# packages that are not in the constraints file (aiokafka, faker, google-play-scraper, orjson, psycopg) are still free to resolve to their latest versions
+RUN pip install --no-cache-dir --constraint "${CONSTRAINT_URL}" \
+    aiokafka \
+    faker \
+    google-play-scraper \
+    httpx \
+    orjson \
+    "psycopg[binary,pool]" \
+    pydantic \
+    python-dotenv \
+    "dbt-core>=1.8,<1.9" \
+    "dbt-postgres>=1.8,<1.9"
+# note: dbt-core is listed explicitly now, since dbt-postgres 1.8.x does NOT cap dbt-core. without the constraints file and this bound, pip would pick dbt-core 1.12.x with protobuf 6, which breaks airflow's google provider libraries (needed in module 5 for gcs and bigquery)
+# under airflow's pins this resolves to dbt-core 1.8.7, dbt-postgres 1.8.2, protobuf 4.25.4
