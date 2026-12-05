@@ -6,6 +6,7 @@
     v1.3 - added variable type hints across persister methods
     v1.3.1 - pylance adherence modifications: added local pool variable type narrowing and exception handling with graceful pool closure in start()
     v1.4 - added pipeline_run_id column to staging_reviews, staging_marketaux, and staging_transactions insert statements and default fallback in parse_events()
+    v1.4.1 - moved Postgres env-var loading into PostgresPersister.__init__ for runtime evaluation with fail-fast assertion and logging, stored env fields on self, and narrowed pool reference in persist_events()
 """
 
 import os
@@ -22,22 +23,21 @@ from typing import Any, cast
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
 
-POSTGRES_USER: str | None = os.getenv("POSTGRES_USER")
-POSTGRES_PASSWORD: str | None = os.getenv("POSTGRES_PASSWORD")
-POSTGRES_HOST: str | None = os.getenv("POSTGRES_HOST")
-POSTGRES_PORT: str | None = os.getenv("POSTGRES_PORT")
-POSTGRES_DB: str | None = os.getenv("POSTGRES_DB")
-
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 """
     the apollo postgres persister handler class
     attributes:
+        POSTGRES_USER (str | None): postgres username loaded from environment variable
+        POSTGRES_PASSWORD (str | None): postgres password loaded from environment variable
+        POSTGRES_HOST (str | None): postgres host address loaded from environment variable
+        POSTGRES_PORT (str | None): postgres port number loaded from environment variable
+        POSTGRES_DB (str | None): postgres database name loaded from environment variable
         min_size (int): minimum number of database connections retained in the connection pool
         max_size (int): maximum number of database connections allowed in the connection pool
         _pool (AsyncConnectionPool | None): async connection pool instance from psycopg_pool
     methods:
-        __init__ -> initializes the persister handler with pool size boundaries
+        __init__ -> initializes the persister handler with pool size boundaries and validates Postgres environment variables at runtime
         _create_conninfo -> constructs the postgres connection URI string from environment variables
         initialize -> instantiates the AsyncConnectionPool instance without opening connections
         start -> asynchronously opens the postgres connection pool
@@ -64,15 +64,15 @@ class PostgresPersister:
     """
     def __init__(self, min_size: int=1, max_size: int=10) -> None:
         try:
-            assert POSTGRES_USER is not None and POSTGRES_PASSWORD is not None and POSTGRES_HOST is not None and POSTGRES_PORT is not None and POSTGRES_DB is not None # check service.py for explanation of assert
             self.min_size = min_size
             self.max_size = max_size
             self._pool = None
-            self.POSTGRES_USER = POSTGRES_USER
-            self.POSTGRES_PASSWORD = POSTGRES_PASSWORD
-            self.POSTGRES_HOST = POSTGRES_HOST
-            self.POSTGRES_PORT = POSTGRES_PORT
-            self.POSTGRES_DB = POSTGRES_DB
+            self.POSTGRES_USER = os.getenv("POSTGRES_USER")
+            self.POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
+            self.POSTGRES_HOST = os.getenv("POSTGRES_HOST")
+            self.POSTGRES_PORT = os.getenv("POSTGRES_PORT")
+            self.POSTGRES_DB = os.getenv("POSTGRES_DB")
+            assert self.POSTGRES_USER is not None and self.POSTGRES_PASSWORD is not None and self.POSTGRES_HOST is not None and self.POSTGRES_PORT is not None and self.POSTGRES_DB is not None # fails fast with AssertionError (caught below) if any required env var is missing, and narrows str | None -> str for static type checkers
         except AssertionError:
             logger.error(f"(Apollo) Postgres persister initialization failed due to missing environment variables")
             raise

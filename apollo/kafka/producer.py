@@ -5,6 +5,7 @@
         v1.3 - kafka partition key can be None apparently, and i found out that there's no such thing as DLQ at partition level (in fact, it can even create a 'hot-spotting' in a specific key due to how its hashing partitioner works), so i moved them to topic level by making a new DLQ topic for each
         v1.4 - added variable type hints across producer pipeline and methods
         v1.4.1 - pylance adherence modifications: fixed f-string quote nesting in __init__, added local variable type narrowing and graceful stop on startup failure in start(), and resolved Pylance unbound variable warnings in send_event() and run()
+        v1.4.2 - moved KAFKA_HOST/KAFKA_PORT env-var loading into __init__ for runtime evaluation (default bootstrap_servers=None), simplified post-assert bootstrap_servers assignment, added fail-fast validation/logging in __init__ and initialize(), populated kafka_host/kafka_port attributes, and initialized self._producer = None
 """
 
 import logging
@@ -21,16 +22,15 @@ from asyncio import CancelledError
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
 
-kafka_host: str | None = os.getenv("KAFKA_HOST")
-kafka_port: str | None = os.getenv("KAFKA_PORT")
-
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 """
     the apollo kafka producer handler class
     attributes:
-        bootstrap_servers (str): target network address for kafka bootstrap servers
+        bootstrap_servers (str | None): target network address for kafka bootstrap servers
         _producer (AIOKafkaProducer | None): async kafka producer client instance from aiokafka
+        kafka_host (str | None): host name or IP address for kafka bootstrap servers
+        kafka_port (str | None): port number for kafka bootstrap servers
     methods:
         __init__ -> initializes the handler with target bootstrap servers
         initialize -> instantiates the AIOKafkaProducer instance
@@ -50,7 +50,7 @@ class ApolloKafkaProducer:
 
     """
         initializes apollo kafka producer handler class
-        arguments: self, bootstrap_servers (str): network address for producer (default: {os.getenv("KAFKA_HOST")}:{os.getenv("KAFKA_PORT")})
+        arguments: self, bootstrap_servers (str | None): network address for producer (default: None, resolved at runtime from KAFKA_HOST and KAFKA_PORT env vars)
         EXPECTED TO return: None
     """
     def __init__(self, bootstrap_servers: str | None = None) -> None:
@@ -58,13 +58,13 @@ class ApolloKafkaProducer:
             if bootstrap_servers is not None:
                 self.bootstrap_servers = bootstrap_servers
             else:
-                assert kafka_host is not None and kafka_port is not None # check service.py for explanation of assert
-                self.kafka_host: str | None = kafka_host
-                self.kafka_port: str | None = kafka_port
-                if self.kafka_host is not None and self.kafka_port is not None:
-                    self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
-                else:
-                    self.bootstrap_servers = None
+                self.kafka_host: str | None = os.getenv("KAFKA_HOST")
+                self.kafka_port: str | None = os.getenv("KAFKA_PORT")
+                assert self.kafka_host is not None and self.kafka_port is not None # check service.py for explanation of assert
+                self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
+            self.kafka_host = None if self.bootstrap_servers is None else self.bootstrap_servers.split(":")[0] # ensure kafka_host and kafka_port are also populated when custom bootstrap_servers is passed
+            self.kafka_port = None if self.bootstrap_servers is None else self.bootstrap_servers.split(":")[1]
+            self._producer = None # initialize producer instance to None, required for async context manager to work properly (particularly in initialize() and start())
         except AssertionError:
             logger.error("(Apollo) Kafka Producer initialization failed: bootstrap_servers is None and KAFKA_HOST or KAFKA_PORT environment variables are not set")
             raise

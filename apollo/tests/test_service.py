@@ -4,6 +4,7 @@
     v1.1 - added synthetic TransactionPayload fixture, ConsumerRecord streaming, and staging_transactions batch persistence assertions
     v1.2 - added variable type hints across test cases and fixtures
     v1.2.1 - added pipeline_run_id to synthetic event fixtures, verified pipeline_run_id in persistence assertions, and added legacy Kafka payload fallback test
+    v1.2.2 - switched test_postgres_persister_create_conninfo from monkeypatch.setattr on module globals to monkeypatch.setenv to match runtime os.getenv() lookup in PostgresPersister.__init__, and removed redundant top-level load_dotenv()
     NOTE: SOME PARTS ARE AI ASSISTED
 """
 
@@ -20,8 +21,6 @@ from psycopg_pool import AsyncConnectionPool
 from aiokafka.structs import ConsumerRecord
 
 from apollo.database.service import PostgresPersister
-
-load_dotenv()
 
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -403,11 +402,11 @@ async def test_postgres_persister_context_manager(mock_async_pool: tuple[MagicMo
 """
 def test_postgres_persister_create_conninfo(monkeypatch: pytest.MonkeyPatch) -> None:
     # with monkeypatch we can essentially "mock" the values of the environment variables so that we can test the _create_conninfo() method without having to set up the actual environment variables
-    monkeypatch.setattr("apollo.database.service.POSTGRES_USER", "mockuser")
-    monkeypatch.setattr("apollo.database.service.POSTGRES_PASSWORD", "mockpassword")
-    monkeypatch.setattr("apollo.database.service.POSTGRES_HOST", "0.0.0.0")
-    monkeypatch.setattr("apollo.database.service.POSTGRES_PORT", "0000")
-    monkeypatch.setattr("apollo.database.service.POSTGRES_DB", "mockdb")
+    monkeypatch.setenv("POSTGRES_USER", "mockuser")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "mockpassword")
+    monkeypatch.setenv("POSTGRES_HOST", "0.0.0.0")
+    monkeypatch.setenv("POSTGRES_PORT", "0000")
+    monkeypatch.setenv("POSTGRES_DB", "mockdb")
 
     default_persister: PostgresPersister = PostgresPersister()
     assert default_persister._pool is None

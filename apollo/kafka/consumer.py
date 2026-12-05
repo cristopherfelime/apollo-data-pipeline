@@ -6,6 +6,7 @@
     v1.3 - added variable type hints across consumer methods
     v1.4 - added rewind_batch() to reset in-memory fetch positions on database persistence failures
     v1.4.1 - pylance adherence modifications: added local consumer variable type narrowing and cleanup handling in start()
+    v1.4.2 - moved KAFKA_HOST/KAFKA_PORT env-var loading into __init__ for runtime evaluation (default bootstrap_servers=None), simplified post-assert bootstrap_servers assignment, added fail-fast validation/logging in __init__ and initialize(), and populated kafka_host/kafka_port attributes
 """
 
 import os
@@ -20,18 +21,17 @@ from aiokafka.structs import ConsumerRecord, TopicPartition # TopicPartition for
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
 
-kafka_host: str | None = os.getenv("KAFKA_HOST")
-kafka_port: str | None = os.getenv("KAFKA_PORT")
-
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 """
     the apollo kafka consumer handler class
     attributes:
-        bootstrap_servers (str): target network address for kafka bootstrap servers
+        bootstrap_servers (str | None): target network address for kafka bootstrap servers
         _consumer (AIOKafkaConsumer | None): async kafka consumer client instance from aiokafka
         _topics (tuple[str, ...]): tuple of kafka topics subscribed by the consumer
         _group_id (str): consumer group identifier for offset tracking and partition coordination
+        kafka_host (str | None): host name or IP address for kafka bootstrap servers
+        kafka_port (str | None): port number for kafka bootstrap servers
     methods:
         __init__ -> initializes the consumer handler with bootstrap servers, subscribed topics, and group id
         initialize -> instantiates the AIOKafkaConsumer instance
@@ -53,7 +53,7 @@ class ApolloKafkaConsumer:
 
     """
         initializes apollo kafka consumer handler class
-        arguments: self, bootstrap_servers (str): network address for kafka broker (default: {os.getenv("KAFKA_HOST")}:{os.getenv("KAFKA_PORT")}), topics (tuple[str, ...]): tuple of topic names to subscribe to (default: ("app-reviews-events", "market-news-events", "myr-transactions")), group_id (str): consumer group identifier (default: "apollo-db-persister")
+        arguments: self, bootstrap_servers (str | None): network address for kafka broker (default: None, resolved at runtime from KAFKA_HOST and KAFKA_PORT env vars), topics (tuple[str, ...]): tuple of topic names to subscribe to (default: ("app-reviews-events", "market-news-events", "myr-transactions")), group_id (str): consumer group identifier (default: "apollo-db-persister")
         EXPECTED TO return: None
     """
     def __init__(self, bootstrap_servers: str | None=None, topics: tuple[str, ...]=("app-reviews-events", "market-news-events", "myr-transactions"), group_id: str="apollo-db-persister") -> None:
@@ -61,13 +61,12 @@ class ApolloKafkaConsumer:
             if bootstrap_servers is not None:
                 self.bootstrap_servers = bootstrap_servers
             else:
-                assert kafka_host is not None and kafka_port is not None # check service.py for explanation of assert
-                self.kafka_host: str | None = kafka_host
-                self.kafka_port: str | None = kafka_port
-                if self.kafka_host is not None and self.kafka_port is not None:
-                    self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
-                else:
-                    self.bootstrap_servers = None
+                self.kafka_host: str | None = os.getenv("KAFKA_HOST")
+                self.kafka_port: str | None = os.getenv("KAFKA_PORT")
+                assert self.kafka_host is not None and self.kafka_port is not None # check service.py for explanation of assert
+                self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
+            self.kafka_host = None if self.bootstrap_servers is None else self.bootstrap_servers.split(":")[0] # ensure kafka_host and kafka_port are also populated when custom bootstrap_servers is passed
+            self.kafka_port = None if self.bootstrap_servers is None else self.bootstrap_servers.split(":")[1]
             self._topics: tuple[str, ...] = topics # change default list of subscribed topics in the parameters dont forget ts again
             self._group_id: str = group_id
             self._consumer: AIOKafkaConsumer | None = None
