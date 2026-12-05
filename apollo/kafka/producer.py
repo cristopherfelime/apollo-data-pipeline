@@ -21,6 +21,9 @@ from asyncio import CancelledError
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
 
+kafka_host: str | None = os.getenv("KAFKA_HOST")
+kafka_port: str | None = os.getenv("KAFKA_PORT")
+
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 """
@@ -40,17 +43,34 @@ load_dotenv()
         run -> concurrently streams all topic event batches to kafka using asyncio.gather
 """
 class ApolloKafkaProducer:
-    bootstrap_servers: str # target netword address for producer
+    bootstrap_servers: str | None # target network address for producer
     _producer: AIOKafkaProducer | None # the producer instance from aiokafka itself
+    kafka_host: str | None # host name or IP address for kafka bootstrap servers
+    kafka_port: str | None # port number for kafka bootstrap servers
 
     """
         initializes apollo kafka producer handler class
         arguments: self, bootstrap_servers (str): network address for producer (default: {os.getenv("KAFKA_HOST")}:{os.getenv("KAFKA_PORT")})
         EXPECTED TO return: None
     """
-    def __init__(self, bootstrap_servers: str=f"{os.getenv('KAFKA_HOST')}:{os.getenv('KAFKA_PORT')}") -> None: # bootstrap_servers defaults to network host and port within .env file
-        self.bootstrap_servers: str = bootstrap_servers
-        self._producer: AIOKafkaProducer | None = None
+    def __init__(self, bootstrap_servers: str | None = None) -> None:
+        try:
+            if bootstrap_servers is not None:
+                self.bootstrap_servers = bootstrap_servers
+            else:
+                assert kafka_host is not None and kafka_port is not None # check service.py for explanation of assert
+                self.kafka_host: str | None = kafka_host
+                self.kafka_port: str | None = kafka_port
+                if self.kafka_host is not None and self.kafka_port is not None:
+                    self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
+                else:
+                    self.bootstrap_servers = None
+        except AssertionError:
+            logger.error("(Apollo) Kafka Producer initialization failed: bootstrap_servers is None and KAFKA_HOST or KAFKA_PORT environment variables are not set")
+            raise
+        except Exception as e:
+            logger.error(f"(Apollo) Error while initializing Kafka Producer: {e}")
+            raise
     
     """
         initializes kafka producer instance of the handler class
@@ -58,11 +78,21 @@ class ApolloKafkaProducer:
         EXPECTED TO return: None
     """
     def initialize(self) -> None:
-        if self._producer is None: # checks if producer is not initialized or not an AIOKafkaProducer instance
-            self._producer = AIOKafkaProducer(
-                bootstrap_servers=self.bootstrap_servers
-            )
-            logger.info(f"(Apollo) Kafka Producer initialized successfully with bootstrap servers: {self.bootstrap_servers}")
+        try:
+            if self._producer is None: # checks if producer is not initialized or not an AIOKafkaProducer instance
+                assert self.bootstrap_servers is not None # check service.py for explanation of assert
+                self._producer = AIOKafkaProducer(
+                    bootstrap_servers=self.bootstrap_servers
+                )
+                logger.info(f"(Apollo) Kafka Producer initialized successfully with bootstrap servers: {self.bootstrap_servers}")
+        except AssertionError:
+            logger.error(f"(Apollo) Kafka Producer initialization failed: bootstrap_servers is None")
+            raise
+        except Exception as e:
+            logger.error(f"(Apollo) Error while initializing Kafka Producer: {e}")
+            if self._producer is not None:
+                self._producer = None # if error, set producer back to None to allow retries
+            raise
 
     """
         starts kafka producer instance

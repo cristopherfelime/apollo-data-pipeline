@@ -16,7 +16,8 @@ from asyncio import CancelledError
 from dotenv import load_dotenv
 from psycopg_pool import AsyncConnectionPool
 from aiokafka.structs import ConsumerRecord
-from typing import Any
+from contextlib import AbstractAsyncContextManager
+from typing import Any, cast
 
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
@@ -47,6 +48,11 @@ POSTGRES_DB: str | None = os.getenv("POSTGRES_DB")
         persist_events -> executes idempotent bulk SQL inserts into postgres staging tables
 """
 class PostgresPersister:
+    POSTGRES_USER: str | None # postgres username from environment variable
+    POSTGRES_PASSWORD: str | None # postgres password from environment variable
+    POSTGRES_HOST: str | None # postgres host address from environment variable
+    POSTGRES_PORT: str | None # postgres port number from environment variable
+    POSTGRES_DB: str | None # postgres database name from environment variable
     _pool: AsyncConnectionPool | None # async postgres connection pool
     min_size: int # minimum number of connections in the pool (default: 1)
     max_size: int # maximum number of connections in the pool (default: 10)
@@ -57,9 +63,22 @@ class PostgresPersister:
         EXPECTED TO return: None
     """
     def __init__(self, min_size: int=1, max_size: int=10) -> None:
-        self.min_size = min_size
-        self.max_size = max_size
-        self._pool = None
+        try:
+            assert POSTGRES_USER is not None and POSTGRES_PASSWORD is not None and POSTGRES_HOST is not None and POSTGRES_PORT is not None and POSTGRES_DB is not None # check service.py for explanation of assert
+            self.min_size = min_size
+            self.max_size = max_size
+            self._pool = None
+            self.POSTGRES_USER = POSTGRES_USER
+            self.POSTGRES_PASSWORD = POSTGRES_PASSWORD
+            self.POSTGRES_HOST = POSTGRES_HOST
+            self.POSTGRES_PORT = POSTGRES_PORT
+            self.POSTGRES_DB = POSTGRES_DB
+        except AssertionError:
+            logger.error(f"(Apollo) Postgres persister initialization failed due to missing environment variables")
+            raise
+        except Exception as e:
+            logger.error(f"(Apollo) Postgres persister initialization failed: {e}")
+            raise
     
     """
         constructs postgres connection URI string from environment variables
@@ -68,7 +87,7 @@ class PostgresPersister:
     """
     def _create_conninfo(self) -> str:
         # creates the connection string, we aint storing this cuz db password
-        return f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}"
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
     
     """
         initializes async postgres connection pool instance with configured boundaries
@@ -215,8 +234,10 @@ class PostgresPersister:
                 return False
             if (self._pool is None) or (self._pool.closed):
                 await self.start() # ensure pool is running
-            assert self._pool is not None # uv check's demand, but lowk its good cuz if it fails, then AssertionError is raised, but we already wrap this in a try-except so this is just another safeguard
-            async with self._pool.connection() as conn:
+            pool: AsyncConnectionPool | None = self._pool
+            assert pool is not None # narrow the pool after start()
+            # The pool connection context validates that the pool is available.
+            async with pool.connection() as conn:
                 async with conn.transaction(): # i forgor: this is the thing that actually handles transactions properly in psycopg 3, so on success it iwll commit automatically, and rollback on fail/exception. i think it was different back then or something
                     async with conn.cursor() as cur:
                         # parametrized DML insertion statements stuff

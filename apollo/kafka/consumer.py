@@ -20,6 +20,9 @@ from aiokafka.structs import ConsumerRecord, TopicPartition # TopicPartition for
 logger: logging.Logger = logging.getLogger(__name__)
 load_dotenv()
 
+kafka_host: str | None = os.getenv("KAFKA_HOST")
+kafka_port: str | None = os.getenv("KAFKA_PORT")
+
 # ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 """
@@ -41,21 +44,39 @@ load_dotenv()
         commit -> manually commits offsets for processed messages adhering to at-least-once delivery
 """
 class ApolloKafkaConsumer:
-    bootstrap_servers: str # target network address for consumer to read
+    bootstrap_servers: str | None # target network address for consumer to read
     _consumer: AIOKafkaConsumer | None # the consumer instance
     _topics: tuple[str, ...] # topic(s) to be read by the consumer, tuple for immutability
     _group_id: str # which consumer group id is 
+    kafka_host: str | None # host name or IP address for kafka bootstrap servers
+    kafka_port: str | None # port number for kafka bootstrap servers
 
     """
         initializes apollo kafka consumer handler class
         arguments: self, bootstrap_servers (str): network address for kafka broker (default: {os.getenv("KAFKA_HOST")}:{os.getenv("KAFKA_PORT")}), topics (tuple[str, ...]): tuple of topic names to subscribe to (default: ("app-reviews-events", "market-news-events", "myr-transactions")), group_id (str): consumer group identifier (default: "apollo-db-persister")
         EXPECTED TO return: None
     """
-    def __init__(self, bootstrap_servers: str=f"{os.getenv("KAFKA_HOST")}:{os.getenv("KAFKA_PORT")}", topics: tuple[str, ...]=("app-reviews-events", "market-news-events", "myr-transactions"), group_id: str="apollo-db-persister") -> None:
-        self.bootstrap_servers: str = bootstrap_servers
-        self._topics: tuple[str, ...] = topics # change default list of subscribed topics in the parameters dont forget ts again
-        self._group_id: str = group_id
-        self._consumer: AIOKafkaConsumer | None = None
+    def __init__(self, bootstrap_servers: str | None=None, topics: tuple[str, ...]=("app-reviews-events", "market-news-events", "myr-transactions"), group_id: str="apollo-db-persister") -> None:
+        try:
+            if bootstrap_servers is not None:
+                self.bootstrap_servers = bootstrap_servers
+            else:
+                assert kafka_host is not None and kafka_port is not None # check service.py for explanation of assert
+                self.kafka_host: str | None = kafka_host
+                self.kafka_port: str | None = kafka_port
+                if self.kafka_host is not None and self.kafka_port is not None:
+                    self.bootstrap_servers = f"{self.kafka_host}:{self.kafka_port}"
+                else:
+                    self.bootstrap_servers = None
+            self._topics: tuple[str, ...] = topics # change default list of subscribed topics in the parameters dont forget ts again
+            self._group_id: str = group_id
+            self._consumer: AIOKafkaConsumer | None = None
+        except AssertionError:
+            logger.error("(Apollo) Kafka Consumer initialization failed: bootstrap_servers is None and KAFKA_HOST or KAFKA_PORT environment variables are not set")
+            raise
+        except Exception as e:
+            logger.error(f"(Apollo) Error while initializing Kafka Consumer: {e}")
+            raise
     
     """
         initializes kafka consumer instance of the handler class
@@ -63,16 +84,26 @@ class ApolloKafkaConsumer:
         EXPECTED TO return: None
     """
     def initialize(self) -> None:
-        if self._consumer is None:
-            self._consumer = AIOKafkaConsumer(
-                *self._topics, # unpacking the topics list
-                bootstrap_servers=self.bootstrap_servers,
-                group_id=self._group_id,
-                enable_auto_commit=False, # we control the offset manually (await consumer.commit() later after successful db push, adhering at-least once delivery)
-                auto_offset_reset="earliest" # start reading from the beginning of the topic if no offset is found
-            )
-            logger.info(f"(Apollo) Kafka Consumer initialized successfully with bootstrap servers: {self.bootstrap_servers}")
-    
+        try:
+            if self._consumer is None:
+                assert self.bootstrap_servers is not None
+                self._consumer = AIOKafkaConsumer(
+                    *self._topics, # unpacking the topics list
+                    bootstrap_servers=self.bootstrap_servers,
+                    group_id=self._group_id,
+                    enable_auto_commit=False, # we control the offset manually (await consumer.commit() later after successful db push, adhering at-least once delivery)
+                    auto_offset_reset="earliest" # start reading from the beginning of the topic if no offset is found
+                )
+                logger.info(f"(Apollo) Kafka Consumer initialized successfully with bootstrap servers: {self.bootstrap_servers}")
+        except AssertionError:
+            logger.error(f"(Apollo) Kafka Consumer initialization failed: bootstrap_servers is None")
+            raise
+        except Exception as e:
+            logger.error(f"(Apollo) Error while initializing Kafka Consumer: {e}")
+            if self._consumer is not None:
+                self._consumer = None # if error, set consumer back to None to allow retries
+            raise
+        
     """
         starts kafka consumer instance and joins the consumer group
         arguments: self

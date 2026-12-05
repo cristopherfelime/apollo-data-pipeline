@@ -56,12 +56,12 @@ class ReviewPayload(BaseModel): # a class inherits Pydantic's BaseModel to autom
     app_id: Annotated[str, Field(alias="appId", pattern=r"^(com|my\.com)\.[a-z0-9_]+(\.[a-z0-9_]+)*$")] # application identifier on google play store, example: com.nianticlabs.pokemongo from package doc
     
     # disclaimer: this one can be taken from app detail only, not reviews. but to minimize scraping time, we will not be taking the massive app detail payload just to get the app name and js use a fixed string later
-    app_name: Annotated[str, Field(alias="title")] # human readable application name, example: Pokemon Go from above
+    app_name: Annotated[str, Field(alias="title", max_length=255)] # human readable application name, example: Pokemon Go from above
 
-    user_name: Annotated[str, Field(alias="userName")] # human readable username of the reviewer from google play store
+    user_name: Annotated[str, Field(alias="userName", max_length=255)] # human readable username of the reviewer from google play store
     review_text: Annotated[str, Field(alias="content", min_length=2, max_length=2000)] # actual review text from reviewers, min 2 chars to max 2000 chars
     rating: Annotated[int, Field(alias="score", ge=1, le=5)] # google play review is rated between 1 to 5 stars
-    app_version: Annotated[str | None, Field(alias="appVersion", default=None)] # app version at time of review, can be empty
+    app_version: Annotated[str | None, Field(alias="appVersion", default=None, max_length=50)] # app version at time of review, can be empty
     submitted_at: Annotated[datetime, Field(alias="at")] # when the review was submitted
     ingested_at: Annotated[datetime, Field(default_factory=lambda: datetime.now(timezone.utc))] # when the review was ingested into the data pipeline, leave it empty and default_factory will automatically produce the current datetime in utc from the time the model was initialized
     pipeline_run_id: Annotated[str | None, Field(default_factory=lambda: os.getenv("APOLLO_PIPELINE_RUN_ID"))] # optional pipeline run ID for Airflow DAG tracking
@@ -124,8 +124,8 @@ class FinancialNewsPayload(BaseModel):
     article_uuid: Annotated[str, Field(alias="uuid")] # specific article UUID
     title: Annotated[str, Field(min_length=5, max_length=500)] # title of article
     snippet: Annotated[str, Field(max_length=2000)] # summary of article, description field is also a good alternative for snippet, as we've implemented this in MarketauxScraper
-    url: Annotated[str, Field(pattern=r"^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,255}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$")] # yeah, the \b must stay as \b here in python's side, \y is only for Postgres posix RE
-    source: Annotated[str, Field(description="financial news website source")]
+    url: Annotated[str, Field(pattern=r"^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,255}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$", max_length=2048)] # yeah, the \b must stay as \b here in python's side, \y is only for Postgres posix RE
+    source: Annotated[str, Field(description="financial news website source", max_length=100)]
     sentiment_score: Annotated[float | None, Field(ge=-1.0, le=1.0)] # news sentiment score is between -1 and 1, heard that sometimes its not provided so None is allowed
     published_at: Annotated[datetime, Field(description="exact UTC timestamp of when article was published")] # original article published timestamp, pydantic v2 natively parses ISO 8601 strings into datetime objects
     ingested_at: Annotated[datetime, Field(default_factory=lambda: datetime.now(timezone.utc))] # when the article news payload was ingested into data pipeline
